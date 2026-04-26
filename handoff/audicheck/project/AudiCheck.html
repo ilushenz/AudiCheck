@@ -1,0 +1,751 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AudiCheck</title>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:ital,wght@0,300;0,400;0,500;0,600;1,300&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <script src="https://unpkg.com/react@18.3.1/umd/react.development.js" integrity="sha384-hD6/rw4ppMLGNu3tX5cjIb+uRZ7UkRJ6BPkLpg4hAu/6onKUg4lLsHAs9EBPT82L" crossorigin="anonymous"></script>
+  <script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js" integrity="sha384-u6aeetuaXnQ38mYT8rp6sbXaQe3NL9t+IBXmnYxwkUI2Hw4bsp2Wvmx4yRQF1uAm" crossorigin="anonymous"></script>
+  <script src="https://unpkg.com/@babel/standalone@7.29.0/babel.min.js" integrity="sha384-m08KidiNqLdpJqLq95G/LEi8Qvjl/xUYll3QILypMoQ65QorJ9Lvtp2RXYGBFj1y" crossorigin="anonymous"></script>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --bg0: #0b0b0d;
+      --bg1: #111115;
+      --bg2: #18181e;
+      --bg3: #22222c;
+      --bg4: #2a2a36;
+      --bd:  #28282f;
+      --bd2: #35353f;
+      --t0: #e4e4ea;
+      --t1: #9494a8;
+      --t2: #545468;
+      --blue:  oklch(0.62 0.14 250);
+      --amber: oklch(0.70 0.14 58);
+      --green: oklch(0.65 0.14 148);
+      --red:   oklch(0.58 0.15 22);
+      --blue-dim:  oklch(0.62 0.14 250 / 0.18);
+      --amber-dim: oklch(0.70 0.14 58 / 0.18);
+      --green-dim: oklch(0.65 0.14 148 / 0.18);
+      --red-dim:   oklch(0.58 0.15 22 / 0.18);
+    }
+    html, body, #root {
+      height: 100%; background: var(--bg0); color: var(--t0);
+      font-family: 'IBM Plex Sans', sans-serif; overflow: hidden;
+    }
+    * { scrollbar-width: thin; scrollbar-color: var(--bg4) transparent; }
+    ::-webkit-scrollbar { width: 4px; }
+    ::-webkit-scrollbar-thumb { background: var(--bg4); border-radius: 2px; }
+    button { font-family: inherit; cursor: pointer; border: none; background: none; }
+    input { font-family: inherit; }
+    svg { display: block; }
+  </style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel" src="tweaks-panel.jsx"></script>
+<script type="text/babel">
+const { useState, useEffect, useRef, useCallback, useMemo } = React;
+
+// ─── DATA ────────────────────────────────────────────────────────────────────
+
+const ROOMS = [
+  { id:'kresge',   name:'Kresge Auditorium',     building:'Main Campus',          seats:847,  lumens:2800, res:'WUXGA',   model:'NEC PA803U',           year:2016, ambient:'High',       grade:'D',  gamut:58,
+    filter:'brightness(0.72) contrast(0.68) saturate(0.50)',
+    notes:'South-facing windows cause significant washout during daytime events. Lamp at 68% rated life.' },
+  { id:'science',  name:'Sciences Hall 101',      building:'Science Complex',      seats:240,  lumens:4500, res:'FHD 1080p',model:'BenQ LU951ST',          year:2021, ambient:'Medium',     grade:'B',  gamut:74,
+    filter:'brightness(0.88) contrast(0.80) saturate(0.70)',
+    notes:'Solid performance. Right 20% of image has minor brightness falloff due to screen placement.' },
+  { id:'whitman',  name:'Whitman Forum',          building:'Arts & Culture Ctr',   seats:1380, lumens:8500, res:'4K DCI',   model:'Barco DP2K-15C',        year:2023, ambient:'Controlled', grade:'A',  gamut:94,
+    filter:'brightness(0.96) contrast(0.93) saturate(0.89)',
+    notes:'Cinema-grade laser projector. Near-reference output. Motorized blackout shades installed.' },
+  { id:'eng',      name:'Engineering LH-B',       building:'Thornton Engineering', seats:378,  lumens:3200, res:'WXGA',     model:'Epson Pro G7500U',      year:2019, ambient:'Medium',     grade:'C',  gamut:65,
+    filter:'brightness(0.82) contrast(0.74) saturate(0.62)',
+    notes:'Screen is 14% undersized for back-row viewing. Overhead fluorescents not fully dimmable.' },
+  { id:'hum',      name:'Humanities 215',         building:'Humanities Block',     seats:94,   lumens:2200, res:'XGA',      model:'Sony VPL-EW435',        year:2014, ambient:'High',       grade:'F',  gamut:44,
+    filter:'brightness(0.63) contrast(0.65) saturate(0.42) sepia(0.12)',
+    notes:'Lamp beyond replacement threshold. No blackout capability. Scheduled for upgrade Q3 2026.' },
+  { id:'business', name:'Business School Aud',    building:'Harmon Hall',          seats:520,  lumens:6000, res:'WUXGA',    model:'Panasonic PT-DZ870',    year:2023, ambient:'Low',        grade:'B+', gamut:82,
+    filter:'brightness(0.91) contrast(0.87) saturate(0.78)',
+    notes:'Renovated 2023. Dual-stacked projectors for redundancy. Excellent ambient control.' },
+];
+
+const ISSUES_DEF = {
+  lowContrast:   { severity:'critical', label:'Insufficient text contrast',        desc:'Text contrast ratio falls below WCAG AA (4.5:1) after projection loss.' },
+  smallText:     { severity:'critical', label:'Text below legibility threshold',   desc:'Back-row distance requires ≥24pt effective size. Elements found at 14–16pt.' },
+  colorConfuse:  { severity:'warning',  label:'Color-only data differentiation',   desc:'Chart series use hue alone (red vs. green) — indistinguishable after gamut compression.' },
+  thinLines:     { severity:'warning',  label:'Thin stroke below resolution floor',desc:'Line strokes <1.5px will not resolve at native WXGA (1024×768) output.' },
+  photoText:     { severity:'critical', label:'Photo overlay contrast failure',    desc:'White text on mid-tone photo drops to ~2.1:1 — far below legibility threshold.' },
+  saturation:    { severity:'info',     label:'Significant saturation reduction',  desc:'Room gamut (44% sRGB coverage) will mute accent colors beyond recognition.' },
+  ambientWash:   { severity:'warning',  label:'Ambient light washout',             desc:'High ambient reduces effective contrast by ~32%. Use darker backgrounds.' },
+  resMismatch:   { severity:'info',     label:'Resolution downscale artifact',     desc:'Slides exported at FHD will be downscaled to XGA, causing sharpness loss.' },
+};
+
+// [slideIndex] → base issue keys + base score
+const SLIDE_BASE = [
+  { score:88, issues:[] },
+  { score:63, issues:['colorConfuse','thinLines'] },
+  { score:46, issues:['smallText','ambientWash'] },
+  { score:72, issues:['saturation'] },
+  { score:56, issues:['photoText','lowContrast'] },
+];
+
+const GRADE_PENALTY = {'A':0,'B+':5,'B':12,'C':22,'D':35,'F':52};
+const GRADE_EXTRA   = {
+  'A':[],'B+':[],'B':['saturation'],
+  'C':['ambientWash'],'D':['ambientWash','resMismatch'],'F':['ambientWash','resMismatch','lowContrast'],
+};
+
+function slideScore(idx, room) {
+  return Math.max(4, Math.round(SLIDE_BASE[idx].score - GRADE_PENALTY[room.grade]));
+}
+function slideIssues(idx, room) {
+  const base  = SLIDE_BASE[idx].issues;
+  const extra = GRADE_EXTRA[room.grade];
+  return [...new Set([...base, ...extra])];
+}
+function overallScore(room) {
+  const scores = [0,1,2,3,4].map(i => slideScore(i, room));
+  return Math.round(scores.reduce((a,b)=>a+b,0)/scores.length);
+}
+
+const GRADE_COL = { 'A':'var(--green)','B+':'oklch(0.65 0.14 168)','B':'oklch(0.65 0.14 168)','C':'var(--amber)','D':'oklch(0.62 0.15 35)','F':'var(--red)' };
+
+// ─── SLIDE CONTENT ────────────────────────────────────────────────────────────
+
+function SlideTitle() {
+  return (
+    <div style={{position:'absolute',inset:0,background:'#fff',display:'flex',flexDirection:'column',justifyContent:'center',padding:'8% 10%'}}>
+      <div style={{fontSize:'clamp(10px,2.8vw,38px)',fontWeight:300,color:'#1a1a2e',letterSpacing:'0.04em',marginBottom:'3%',fontStyle:'italic',color:'#556'}}>UNIVERSITY OF WESTERN STATES</div>
+      <div style={{width:'15%',height:'2px',background:'#c8392b',marginBottom:'6%'}}/>
+      <div style={{fontSize:'clamp(12px,3.8vw,54px)',fontWeight:600,color:'#0d1b2a',lineHeight:1.1,marginBottom:'4%'}}>Climate Policy Frameworks<br/>in G20 Nations</div>
+      <div style={{fontSize:'clamp(8px,1.8vw,24px)',fontWeight:400,color:'#445',marginBottom:'2%'}}>A Comparative Analysis of Compliance Mechanisms, 2010–2024</div>
+      <div style={{marginTop:'auto',fontSize:'clamp(7px,1.4vw,18px)',color:'#778',display:'flex',gap:'5%'}}>
+        <span>Dr. Sarah Chen · Dept. of Environmental Policy</span>
+        <span style={{marginLeft:'auto'}}>April 26, 2026</span>
+      </div>
+    </div>
+  );
+}
+
+function SlideChart() {
+  const W=500,H=260,pad={t:30,r:20,b:40,l:50};
+  const iW=W-pad.l-pad.r, iH=H-pad.t-pad.b;
+  const years=[2012,2014,2016,2018,2020,2022,2024];
+  const series=[
+    {label:'China',    col:'#c0392b', vals:[28,31,35,33,31,28,25]},
+    {label:'India',    col:'#27ae60', vals:[12,14,15,17,19,21,24]},
+    {label:'USA',      col:'#2980b9', vals:[42,40,38,36,35,33,31]},
+    {label:'EU',       col:'#8e44ad', vals:[35,33,31,28,26,24,22]},
+  ];
+  const yMin=8,yMax=48;
+  const xScale=i=>(iW/(years.length-1))*i;
+  const yScale=v=>iH-((v-yMin)/(yMax-yMin))*iH;
+  return (
+    <div style={{position:'absolute',inset:0,background:'#fff',display:'flex',flexDirection:'column',padding:'4%'}}>
+      <div style={{fontSize:'clamp(9px,2.2vw,28px)',fontWeight:600,color:'#0d1b2a',marginBottom:'1%'}}>CO₂ Emissions per GDP Unit — G20 Members</div>
+      <div style={{fontSize:'clamp(6px,1.2vw,15px)',color:'#666',marginBottom:'2%'}}>Index (2010=100) · Source: World Bank / EDGAR 2024</div>
+      <div style={{flex:1,display:'flex',alignItems:'center',justifyContent:'center'}}>
+        <svg viewBox={`0 0 ${W} ${H}`} style={{width:'100%',height:'100%',maxHeight:'100%'}}>
+          <g transform={`translate(${pad.l},${pad.t})`}>
+            {[10,20,30,40].map(v=>(
+              <g key={v}>
+                <line x1={0} y1={yScale(v)} x2={iW} y2={yScale(v)} stroke="#e8e8e8" strokeWidth="0.8"/>
+                <text x={-6} y={yScale(v)+4} textAnchor="end" fontSize="9" fill="#999">{v}</text>
+              </g>
+            ))}
+            {years.map((y,i)=>(
+              <text key={y} x={xScale(i)} y={iH+14} textAnchor="middle" fontSize="9" fill="#999">{y}</text>
+            ))}
+            {series.map(s=>{
+              const pts=s.vals.map((v,i)=>`${xScale(i)},${yScale(v)}`).join(' ');
+              return <polyline key={s.label} points={pts} fill="none" stroke={s.col} strokeWidth="1.4"/>;
+            })}
+            {series.map(s=>s.vals.map((v,i)=>(
+              <circle key={`${s.label}${i}`} cx={xScale(i)} cy={yScale(v)} r="2.5" fill={s.col}/>
+            )))}
+          </g>
+          <g>
+            {series.map((s,i)=>(
+              <g key={s.label} transform={`translate(${pad.l + i*110},${H-8})`}>
+                <line x1={0} y1={0} x2={16} y2={0} stroke={s.col} strokeWidth="2"/>
+                <text x={20} y={4} fontSize="9" fill="#555">{s.label}</text>
+              </g>
+            ))}
+          </g>
+        </svg>
+      </div>
+    </div>
+  );
+}
+
+function SlideBullets() {
+  const points = [
+    'Carbon pricing mechanisms: ETS vs. carbon tax — structural trade-offs in enforcement',
+    'Nationally Determined Contributions (NDCs) remain non-binding under Paris framework',
+    'Technology transfer obligations: Articles 10.1–10.6 implementation gaps identified in 14 of 20 members',
+    'Monitoring, Reporting and Verification (MRV) infrastructure: capacity deficits in emerging economies',
+    'Border Carbon Adjustment (BCA): EU CBAM as precedent for extraterritorial application',
+    'Financial flows: $100bn/year goal missed 2020–2023; projected shortfall of $18.2bn annually',
+    'Just transition provisions: Article 2.1(c) consistency with national development priorities',
+  ];
+  return (
+    <div style={{position:'absolute',inset:0,background:'#fff',padding:'5% 7%'}}>
+      <div style={{fontSize:'clamp(9px,2.0vw,26px)',fontWeight:600,color:'#0d1b2a',marginBottom:'3%',borderBottom:'1.5px solid #e0e0e0',paddingBottom:'2%'}}>3. Methodological Framework &amp; Policy Indicators</div>
+      <div style={{display:'flex',flexDirection:'column',gap:'1.8%'}}>
+        {points.map((p,i)=>(
+          <div key={i} style={{display:'flex',gap:'2%',alignItems:'flex-start',fontSize:'clamp(5px,1.1vw,13px)',color:'#333',lineHeight:1.35}}>
+            <div style={{width:'clamp(4px,0.6vw,8px)',height:'clamp(4px,0.6vw,8px)',borderRadius:'50%',background:'#c8392b',marginTop:'0.4em',flexShrink:0}}/>
+            <span>{p}</span>
+          </div>
+        ))}
+      </div>
+      <div style={{position:'absolute',bottom:'4%',right:'5%',fontSize:'clamp(5px,1.0vw,12px)',color:'#aaa'}}>Slide 3 of 5</div>
+    </div>
+  );
+}
+
+function SlideBarChart() {
+  const W=500,H=240,pad={t:20,r:20,b:50,l:60};
+  const iW=W-pad.l-pad.r,iH=H-pad.t-pad.b;
+  const data=[
+    {label:'Renewable\nShare',  val:68,col:'#3498db'},
+    {label:'Grid\nEfficiency',  val:74,col:'#2ecc71'},
+    {label:'EV Fleet\nAdoption',val:41,col:'#e67e22'},
+    {label:'Building\nRetrofit',val:29,col:'#9b59b6'},
+    {label:'Carbon\nCapture',   val:18,col:'#1abc9c'},
+  ];
+  const bW=iW/data.length*0.55, gap=iW/data.length;
+  return (
+    <div style={{position:'absolute',inset:0,background:'#1a2035',display:'flex',flexDirection:'column',padding:'4% 5%'}}>
+      <div style={{fontSize:'clamp(9px,2.0vw,26px)',fontWeight:600,color:'#e4e4ea',marginBottom:'1%'}}>Fig. 3 — Transition Metric Index by Category</div>
+      <div style={{fontSize:'clamp(6px,1.1vw,14px)',color:'#778',marginBottom:'2%'}}>Score out of 100 · EU Average 2024 · AudiCheck Research Dataset</div>
+      <div style={{flex:1}}>
+        <svg viewBox={`0 0 ${W} ${H}`} style={{width:'100%',height:'100%'}}>
+          <g transform={`translate(${pad.l},${pad.t})`}>
+            {[0,25,50,75,100].map(v=>(
+              <g key={v}>
+                <line x1={0} y1={iH*(1-v/100)} x2={iW} y2={iH*(1-v/100)} stroke="rgba(255,255,255,0.08)" strokeWidth="0.7"/>
+                <text x={-6} y={iH*(1-v/100)+4} textAnchor="end" fontSize="9" fill="#556">{v}</text>
+              </g>
+            ))}
+            {data.map((d,i)=>{
+              const x=gap*i+(gap-bW)/2, bH=iH*(d.val/100);
+              return (
+                <g key={d.label}>
+                  <rect x={x} y={iH-bH} width={bW} height={bH} fill={d.col} opacity="0.85"/>
+                  <text x={x+bW/2} y={iH-bH-5} textAnchor="middle" fontSize="10" fill="#e4e4ea" fontWeight="500">{d.val}</text>
+                  {d.label.split('\n').map((line,li)=>(
+                    <text key={li} x={x+bW/2} y={iH+14+li*11} textAnchor="middle" fontSize="8" fill="#778">{line}</text>
+                  ))}
+                </g>
+              );
+            })}
+          </g>
+        </svg>
+      </div>
+    </div>
+  );
+}
+
+function SlidePhoto() {
+  return (
+    <div style={{position:'absolute',inset:0,overflow:'hidden'}}>
+      {/* Striped photo placeholder */}
+      <div style={{position:'absolute',inset:0,background:'repeating-linear-gradient(135deg,#2a3a4a 0px,#2a3a4a 20px,#1e2d3c 20px,#1e2d3c 40px)'}}/>
+      <div style={{position:'absolute',inset:0,background:'linear-gradient(to bottom,rgba(0,0,0,0.2) 0%,rgba(0,0,0,0.65) 100%)'}}/>
+      <div style={{position:'absolute',bottom:'5%',left:'6%',right:'6%',fontFamily:'monospace',fontSize:'clamp(5px,0.9vw,11px)',color:'rgba(255,255,255,0.35)',letterSpacing:'0.05em'}}>[ aerial photograph — coastal city, 2040 scenario ]</div>
+      <div style={{position:'absolute',inset:0,display:'flex',flexDirection:'column',justifyContent:'flex-end',padding:'8% 8% 14%'}}>
+        <div style={{fontSize:'clamp(9px,2.8vw,36px)',fontWeight:600,color:'#fff',lineHeight:1.1,marginBottom:'3%',textShadow:'0 2px 8px rgba(0,0,0,0.4)'}}>Conclusions &amp; Policy Pathways</div>
+        <div style={{fontSize:'clamp(6px,1.4vw,18px)',fontWeight:300,color:'rgba(255,255,255,0.88)',lineHeight:1.5,textShadow:'0 1px 4px rgba(0,0,0,0.5)'}}>
+          G20 nations must accelerate harmonization of carbon pricing instruments by 2030 to avoid a 2.4°C overshoot scenario. Binding MRV standards are prerequisite to any credible net-zero commitment.
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const SLIDE_COMPONENTS = [SlideTitle, SlideChart, SlideBullets, SlideBarChart, SlidePhoto];
+const SLIDE_LABELS = ['Title', 'Line Chart', 'Bullet List', 'Bar Chart', 'Photo + Text'];
+
+// ─── ROOM THUMBNAIL ───────────────────────────────────────────────────────────
+
+function RoomThumbnail({ room, size = 56 }) {
+  const rows = Math.min(7, Math.max(3, Math.ceil(room.seats / 150)));
+  const gradeColor = GRADE_COL[room.grade];
+  return (
+    <svg viewBox="0 0 80 54" width={size} height={Math.round(size*54/80)} xmlns="http://www.w3.org/2000/svg">
+      <rect x="6" y="4" width="68" height="9" fill="rgba(255,255,255,0.65)" rx="0.5"/>
+      <polygon points="40,13 15,42 65,42" fill="rgba(255,255,255,0.04)"/>
+      {Array.from({length:rows},(_,i)=>{
+        const expand=i/rows, y=44-(i*(30/rows));
+        return <rect key={i} x={7+expand*3} y={y} width={66-expand*6} height="2.8" fill="rgba(255,255,255,0.18)" rx="0.8"/>;
+      })}
+      <circle cx="70" cy="6" r="4" fill={gradeColor} opacity="0.9"/>
+      <text x="70" y="9.5" textAnchor="middle" fontSize="5" fill="#000" fontWeight="700">{room.grade}</text>
+    </svg>
+  );
+}
+
+// ─── HELPERS ─────────────────────────────────────────────────────────────────
+
+function ScoreBar({ score, width=80 }) {
+  const col = score>=75?'var(--green)':score>=50?'var(--amber)':'var(--red)';
+  return (
+    <div style={{display:'flex',alignItems:'center',gap:8}}>
+      <div style={{width,height:4,background:'var(--bg4)',borderRadius:2,overflow:'hidden'}}>
+        <div style={{width:`${score}%`,height:'100%',background:col,borderRadius:2,transition:'width 0.5s ease'}}/>
+      </div>
+      <span style={{fontSize:11,fontFamily:'IBM Plex Mono',color:col,minWidth:28}}>{score}</span>
+    </div>
+  );
+}
+
+function Chip({ severity }) {
+  const map={critical:['var(--red)','var(--red-dim)'],warning:['var(--amber)','var(--amber-dim)'],info:['var(--blue)','var(--blue-dim)']};
+  const [col,bg]=map[severity]||map.info;
+  return (
+    <span style={{fontSize:9,fontFamily:'IBM Plex Mono',fontWeight:500,letterSpacing:'0.06em',color:col,background:bg,padding:'2px 5px',borderRadius:2,textTransform:'uppercase'}}>
+      {severity}
+    </span>
+  );
+}
+
+function mono(n) { return <span style={{fontFamily:'IBM Plex Mono',letterSpacing:'0.02em'}}>{n}</span>; }
+
+// ─── LEFT PANEL ───────────────────────────────────────────────────────────────
+
+function RoomPanel({ rooms, selectedId, onSelect }) {
+  const [query, setQuery] = useState('');
+  const filtered = rooms.filter(r =>
+    r.name.toLowerCase().includes(query.toLowerCase()) ||
+    r.building.toLowerCase().includes(query.toLowerCase())
+  );
+
+  return (
+    <div style={{width:272,flexShrink:0,display:'flex',flexDirection:'column',borderRight:'1px solid var(--bd)',background:'var(--bg1)'}}>
+      {/* Panel header */}
+      <div style={{padding:'10px 14px 8px',borderBottom:'1px solid var(--bd)'}}>
+        <div style={{fontSize:9,fontFamily:'IBM Plex Mono',color:'var(--t2)',letterSpacing:'0.1em',textTransform:'uppercase',marginBottom:8}}>Auditorium</div>
+        <div style={{position:'relative'}}>
+          <svg style={{position:'absolute',left:8,top:'50%',transform:'translateY(-50%)',pointerEvents:'none'}} width="13" height="13" viewBox="0 0 13 13">
+            <circle cx="5.5" cy="5.5" r="4" stroke="var(--t2)" strokeWidth="1.2" fill="none"/>
+            <line x1="8.5" y1="8.5" x2="12" y2="12" stroke="var(--t2)" strokeWidth="1.2" strokeLinecap="round"/>
+          </svg>
+          <input
+            value={query} onChange={e=>setQuery(e.target.value)}
+            placeholder="Search rooms…"
+            style={{width:'100%',background:'var(--bg2)',border:'1px solid var(--bd)',borderRadius:3,padding:'5px 8px 5px 26px',fontSize:12,color:'var(--t0)',outline:'none'}}
+          />
+        </div>
+      </div>
+
+      {/* Room list */}
+      <div style={{flex:1,overflowY:'auto',padding:'6px 0'}}>
+        {filtered.map(room=>{
+          const sel=room.id===selectedId;
+          return (
+            <button key={room.id} onClick={()=>onSelect(room.id)}
+              style={{width:'100%',textAlign:'left',padding:'8px 14px',background:sel?'var(--bg3)':'transparent',borderLeft:`2px solid ${sel?'var(--blue)':'transparent'}`,transition:'background 0.15s'}}>
+              <div style={{display:'flex',gap:10,alignItems:'center'}}>
+                <div style={{flexShrink:0,background:'var(--bg2)',borderRadius:3,padding:4}}>
+                  <RoomThumbnail room={room} size={52}/>
+                </div>
+                <div style={{flex:1,minWidth:0}}>
+                  <div style={{fontSize:12,fontWeight:500,color:sel?'var(--t0)':'var(--t1)',marginBottom:2,whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis'}}>{room.name}</div>
+                  <div style={{fontSize:10,color:'var(--t2)',marginBottom:4}}>{room.building}</div>
+                  <div style={{display:'flex',gap:6,alignItems:'center'}}>
+                    <span style={{fontSize:9,fontFamily:'IBM Plex Mono',color:'var(--t2)'}}>{room.lumens.toLocaleString()} lm</span>
+                    <span style={{color:'var(--bd2)',fontSize:10}}>·</span>
+                    <span style={{fontSize:9,fontFamily:'IBM Plex Mono',color:'var(--t2)'}}>{room.res}</span>
+                    <span style={{color:'var(--bd2)',fontSize:10}}>·</span>
+                    <span style={{fontSize:9,fontFamily:'IBM Plex Mono',color:'var(--t2)'}}>{room.seats} seats</span>
+                  </div>
+                </div>
+                <div style={{fontSize:16,fontWeight:700,color:GRADE_COL[room.grade],fontFamily:'IBM Plex Mono',flexShrink:0}}>{room.grade}</div>
+              </div>
+            </button>
+          );
+        })}
+        {filtered.length===0&&<div style={{padding:'20px 14px',fontSize:12,color:'var(--t2)',textAlign:'center'}}>No rooms match</div>}
+      </div>
+
+      {/* Selected room detail */}
+      {selectedId && (() => {
+        const r=rooms.find(x=>x.id===selectedId);
+        if(!r) return null;
+        return (
+          <div style={{borderTop:'1px solid var(--bd)',padding:'10px 14px',background:'var(--bg0)'}}>
+            <div style={{fontSize:9,fontFamily:'IBM Plex Mono',color:'var(--t2)',letterSpacing:'0.1em',textTransform:'uppercase',marginBottom:8}}>Projector Specs</div>
+            {[
+              ['Model', r.model],
+              ['Installed', r.year],
+              ['Gamut', `${r.gamut}% sRGB`],
+              ['Ambient', r.ambient],
+              ['Temp', r.year<=2018?'Warm shift':'Neutral'],
+            ].map(([k,v])=>(
+              <div key={k} style={{display:'flex',justifyContent:'space-between',marginBottom:5}}>
+                <span style={{fontSize:10,color:'var(--t2)'}}>{k}</span>
+                <span style={{fontSize:10,fontFamily:'IBM Plex Mono',color:'var(--t1)'}}>{v}</span>
+              </div>
+            ))}
+            <div style={{marginTop:8,fontSize:9,color:'var(--t2)',lineHeight:1.5,fontStyle:'italic'}}>{r.notes}</div>
+          </div>
+        );
+      })()}
+    </div>
+  );
+}
+
+// ─── COMPARISON SLIDER ────────────────────────────────────────────────────────
+
+function ComparisonSlider({ room, slideIndex, scanLines }) {
+  const [split, setSplit] = useState(52);
+  const [dragging, setDragging] = useState(false);
+  const containerRef = useRef(null);
+  const SlideComp = SLIDE_COMPONENTS[slideIndex];
+
+  const onMouseDown = useCallback(e=>{
+    e.preventDefault();
+    setDragging(true);
+  },[]);
+
+  useEffect(()=>{
+    if(!dragging) return;
+    const move = e=>{
+      if(!containerRef.current) return;
+      const rect=containerRef.current.getBoundingClientRect();
+      const pct=Math.max(4,Math.min(96,(e.clientX-rect.left)/rect.width*100));
+      setSplit(pct);
+    };
+    const up=()=>setDragging(false);
+    window.addEventListener('mousemove',move);
+    window.addEventListener('mouseup',up);
+    return()=>{ window.removeEventListener('mousemove',move); window.removeEventListener('mouseup',up); };
+  },[dragging]);
+
+  const scanStyle = scanLines ? {backgroundImage:'repeating-linear-gradient(0deg,transparent,transparent 2px,rgba(0,0,0,0.08) 2px,rgba(0,0,0,0.08) 4px)',backgroundSize:'100% 4px'} : {};
+
+  return (
+    <div ref={containerRef} style={{position:'relative',width:'100%',aspectRatio:'16/9',userSelect:'none',cursor:dragging?'ew-resize':'default',background:'#000',overflow:'hidden'}}>
+      {/* Projected layer (bottom full-width) */}
+      <div style={{position:'absolute',inset:0,filter:room.filter,...scanStyle}}>
+        <div style={{position:'absolute',inset:0,fontSize:'clamp(4px,1vw,14px)'}}><SlideComp/></div>
+      </div>
+
+      {/* Original layer (clipped to left) */}
+      <div style={{position:'absolute',inset:0,clipPath:`inset(0 ${100-split}% 0 0)`}}>
+        <div style={{position:'absolute',inset:0,fontSize:'clamp(4px,1vw,14px)'}}><SlideComp/></div>
+      </div>
+
+      {/* Divider line */}
+      <div onMouseDown={onMouseDown} style={{position:'absolute',top:0,bottom:0,left:`${split}%`,transform:'translateX(-50%)',width:32,cursor:'ew-resize',display:'flex',alignItems:'center',justifyContent:'center',zIndex:10}}>
+        <div style={{width:2,height:'100%',background:'rgba(255,255,255,0.9)',boxShadow:'0 0 6px rgba(0,0,0,0.6)'}}/>
+        {/* Handle knob */}
+        <div style={{position:'absolute',width:28,height:28,borderRadius:'50%',background:'rgba(255,255,255,0.95)',boxShadow:'0 2px 8px rgba(0,0,0,0.5)',display:'flex',alignItems:'center',justifyContent:'center',gap:2}}>
+          {[[-3,0],[3,0]].map(([dx],i)=>(
+            <div key={i} style={{display:'flex',flexDirection:'column',gap:2}}>
+              {[0,1,2].map(j=><div key={j} style={{width:1.5,height:1.5,borderRadius:'50%',background:'#444'}}/>)}
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Labels */}
+      <div style={{position:'absolute',top:10,left:10,fontSize:9,fontFamily:'IBM Plex Mono',letterSpacing:'0.12em',color:'rgba(255,255,255,0.7)',background:'rgba(0,0,0,0.5)',padding:'3px 7px',borderRadius:2,pointerEvents:'none'}}>ORIGINAL</div>
+      <div style={{position:'absolute',top:10,right:10,fontSize:9,fontFamily:'IBM Plex Mono',letterSpacing:'0.12em',color:'rgba(255,255,255,0.7)',background:'rgba(0,0,0,0.5)',padding:'3px 7px',borderRadius:2,pointerEvents:'none'}}>PROJECTED · {room.name.toUpperCase()}</div>
+
+      {/* Corner info */}
+      <div style={{position:'absolute',bottom:10,right:10,fontSize:9,fontFamily:'IBM Plex Mono',color:'rgba(255,255,255,0.45)',pointerEvents:'none'}}>
+        {room.lumens.toLocaleString()} lm · {room.gamut}% sRGB · {room.res}
+      </div>
+    </div>
+  );
+}
+
+// ─── SLIDE STRIP ──────────────────────────────────────────────────────────────
+
+function SlideStrip({ room, activeIndex, onSelect }) {
+  return (
+    <div style={{borderTop:'1px solid var(--bd)',background:'var(--bg0)',padding:'8px 12px',display:'flex',gap:8,overflowX:'auto'}}>
+      {SLIDE_COMPONENTS.map((Comp,i)=>{
+        const score=slideScore(i,room);
+        const scoreCol=score>=75?'var(--green)':score>=50?'var(--amber)':'var(--red)';
+        const active=i===activeIndex;
+        return (
+          <button key={i} onClick={()=>onSelect(i)} style={{flexShrink:0,width:96,border:`1.5px solid ${active?'var(--blue)':'var(--bd)'}`,borderRadius:3,padding:0,overflow:'hidden',background:'var(--bg2)',position:'relative'}}>
+            <div style={{aspectRatio:'16/9',position:'relative',overflow:'hidden',fontSize:'clamp(2px,0.5vw,6px)'}}>
+              <div style={{position:'absolute',inset:0,filter:room.filter}}>
+                <Comp/>
+              </div>
+            </div>
+            <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',padding:'3px 5px',background:'var(--bg1)'}}>
+              <span style={{fontSize:8,color:'var(--t2)',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap',maxWidth:52}}>{SLIDE_LABELS[i]}</span>
+              <span style={{fontSize:9,fontFamily:'IBM Plex Mono',fontWeight:500,color:scoreCol}}>{score}</span>
+            </div>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+// ─── CENTER PANEL ─────────────────────────────────────────────────────────────
+
+function CenterPanel({ room, scanLines }) {
+  const [slideIndex, setSlideIndex] = useState(0);
+  const prev=()=>setSlideIndex(i=>Math.max(0,i-1));
+  const next=()=>setSlideIndex(i=>Math.min(SLIDE_COMPONENTS.length-1,i+1));
+
+  useEffect(()=>{
+    const handler=e=>{
+      if(e.key==='ArrowLeft') prev();
+      if(e.key==='ArrowRight') next();
+    };
+    window.addEventListener('keydown',handler);
+    return()=>window.removeEventListener('keydown',handler);
+  },[]);
+
+  return (
+    <div style={{flex:1,display:'flex',flexDirection:'column',overflow:'hidden',background:'var(--bg0)',minWidth:0}}>
+      {/* Toolbar */}
+      <div style={{height:38,borderBottom:'1px solid var(--bd)',display:'flex',alignItems:'center',padding:'0 14px',gap:12,flexShrink:0}}>
+        <div style={{fontSize:9,fontFamily:'IBM Plex Mono',color:'var(--t2)',letterSpacing:'0.1em'}}>SLIDE {slideIndex+1} / {SLIDE_COMPONENTS.length}</div>
+        <div style={{flex:1}}/>
+        <button onClick={prev} disabled={slideIndex===0}
+          style={{color:slideIndex===0?'var(--t2)':'var(--t1)',padding:'3px 8px',fontSize:11}}>◀ PREV</button>
+        <button onClick={next} disabled={slideIndex===SLIDE_COMPONENTS.length-1}
+          style={{color:slideIndex===SLIDE_COMPONENTS.length-1?'var(--t2)':'var(--t1)',padding:'3px 8px',fontSize:11}}>NEXT ▶</button>
+        <div style={{width:1,height:16,background:'var(--bd)'}}/>
+        <div style={{fontSize:9,fontFamily:'IBM Plex Mono',color:'var(--t2)',letterSpacing:'0.06em'}}>← DRAG TO COMPARE →</div>
+      </div>
+
+      {/* Viewer */}
+      <div style={{flex:1,display:'flex',alignItems:'center',justifyContent:'center',padding:'18px',overflow:'hidden'}}>
+        <div style={{width:'100%',maxHeight:'100%',aspectRatio:'16/9'}}>
+          <ComparisonSlider room={room} slideIndex={slideIndex} scanLines={scanLines}/>
+        </div>
+      </div>
+
+      <SlideStrip room={room} activeIndex={slideIndex} onSelect={setSlideIndex}/>
+    </div>
+  );
+}
+
+// ─── REPORT PANEL ─────────────────────────────────────────────────────────────
+
+function GradeRing({ grade, size=64 }) {
+  const col=GRADE_COL[grade];
+  const scores={'A':95,'B+':82,'B':74,'C':58,'D':38,'F':18};
+  const pct=scores[grade]||50;
+  const r=24, circ=2*Math.PI*r, dash=circ*(pct/100);
+  return (
+    <div style={{position:'relative',width:size,height:size,flexShrink:0}}>
+      <svg viewBox="0 0 64 64" width={size} height={size} style={{transform:'rotate(-90deg)'}}>
+        <circle cx="32" cy="32" r={r} fill="none" stroke="var(--bg4)" strokeWidth="5"/>
+        <circle cx="32" cy="32" r={r} fill="none" stroke={col} strokeWidth="5"
+          strokeDasharray={`${dash} ${circ-dash}`} strokeLinecap="round" style={{transition:'stroke-dasharray 0.6s ease'}}/>
+      </svg>
+      <div style={{position:'absolute',inset:0,display:'flex',flexDirection:'column',alignItems:'center',justifyContent:'center'}}>
+        <span style={{fontSize:20,fontWeight:700,fontFamily:'IBM Plex Mono',color:col,lineHeight:1}}>{grade}</span>
+      </div>
+    </div>
+  );
+}
+
+function ReportPanel({ room }) {
+  const scores=[0,1,2,3,4].map(i=>slideScore(i,room));
+  const overall=overallScore(room);
+  const overallGrade=overall>=85?'A':overall>=75?'B+':overall>=65?'B':overall>=52?'C':overall>=35?'D':'F';
+  const allIssues=[...new Set([0,1,2,3,4].flatMap(i=>slideIssues(i,room)))];
+
+  return (
+    <div style={{width:282,flexShrink:0,display:'flex',flexDirection:'column',borderLeft:'1px solid var(--bd)',background:'var(--bg1)',overflow:'hidden'}}>
+      {/* Header */}
+      <div style={{padding:'10px 14px 8px',borderBottom:'1px solid var(--bd)'}}>
+        <div style={{fontSize:9,fontFamily:'IBM Plex Mono',color:'var(--t2)',letterSpacing:'0.1em',textTransform:'uppercase',marginBottom:8}}>Legibility Report</div>
+        <div style={{display:'flex',gap:12,alignItems:'center'}}>
+          <GradeRing grade={overallGrade}/>
+          <div style={{flex:1}}>
+            <div style={{fontSize:12,fontWeight:500,color:'var(--t0)',marginBottom:2,lineHeight:1.3}}>{room.name}</div>
+            <div style={{fontSize:10,color:'var(--t2)',marginBottom:8}}>{room.building}</div>
+            <div style={{fontSize:10,color:'var(--t1)'}}>Overall Score</div>
+            <ScoreBar score={overall} width={110}/>
+          </div>
+        </div>
+      </div>
+
+      {/* Projector capability bars */}
+      <div style={{padding:'10px 14px',borderBottom:'1px solid var(--bd)'}}>
+        <div style={{fontSize:9,fontFamily:'IBM Plex Mono',color:'var(--t2)',letterSpacing:'0.08em',textTransform:'uppercase',marginBottom:8}}>Output Characteristics</div>
+        {[
+          ['Brightness',  Math.round(Math.min(100,room.lumens/85))],
+          ['Contrast',    Math.round(room.gamut*0.9)],
+          ['Color Gamut', room.gamut],
+          ['Ambient Rej.',room.ambient==='Controlled'?92:room.ambient==='Low'?80:room.ambient==='Medium'?58:35],
+        ].map(([label,val])=>(
+          <div key={label} style={{marginBottom:7}}>
+            <div style={{display:'flex',justifyContent:'space-between',marginBottom:3}}>
+              <span style={{fontSize:10,color:'var(--t1)'}}>{label}</span>
+              <span style={{fontSize:10,fontFamily:'IBM Plex Mono',color:'var(--t2)'}}>{val}</span>
+            </div>
+            <ScoreBar score={val} width={'100%'}/>
+          </div>
+        ))}
+      </div>
+
+      {/* Per-slide breakdown */}
+      <div style={{padding:'10px 14px',borderBottom:'1px solid var(--bd)'}}>
+        <div style={{fontSize:9,fontFamily:'IBM Plex Mono',color:'var(--t2)',letterSpacing:'0.08em',textTransform:'uppercase',marginBottom:8}}>Per-Slide Score</div>
+        <div style={{display:'flex',flexDirection:'column',gap:5}}>
+          {scores.map((s,i)=>{
+            const col=s>=75?'var(--green)':s>=50?'var(--amber)':'var(--red)';
+            return (
+              <div key={i} style={{display:'flex',gap:8,alignItems:'center'}}>
+                <span style={{fontSize:9,fontFamily:'IBM Plex Mono',color:'var(--t2)',width:14}}>{i+1}</span>
+                <span style={{fontSize:10,color:'var(--t1)',flex:1,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{SLIDE_LABELS[i]}</span>
+                <div style={{width:60,height:4,background:'var(--bg4)',borderRadius:2,overflow:'hidden'}}>
+                  <div style={{width:`${s}%`,height:'100%',background:col,borderRadius:2}}/>
+                </div>
+                <span style={{fontSize:10,fontFamily:'IBM Plex Mono',color:col,minWidth:22,textAlign:'right'}}>{s}</span>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Issues list */}
+      <div style={{flex:1,overflowY:'auto',padding:'10px 14px'}}>
+        <div style={{fontSize:9,fontFamily:'IBM Plex Mono',color:'var(--t2)',letterSpacing:'0.08em',textTransform:'uppercase',marginBottom:8}}>
+          Issues Detected — {allIssues.length}
+        </div>
+        {allIssues.length===0&&(
+          <div style={{fontSize:11,color:'var(--green)',display:'flex',gap:6,alignItems:'center'}}>
+            <span>✓</span> No issues detected for this room.
+          </div>
+        )}
+        {allIssues.map(key=>{
+          const iss=ISSUES_DEF[key];
+          if(!iss) return null;
+          return (
+            <div key={key} style={{marginBottom:10,paddingBottom:10,borderBottom:'1px solid var(--bd)'}}>
+              <div style={{display:'flex',gap:6,alignItems:'center',marginBottom:4}}>
+                <Chip severity={iss.severity}/>
+              </div>
+              <div style={{fontSize:11,fontWeight:500,color:'var(--t0)',marginBottom:3,lineHeight:1.3}}>{iss.label}</div>
+              <div style={{fontSize:10,color:'var(--t2)',lineHeight:1.5}}>{iss.desc}</div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Footer action */}
+      <div style={{borderTop:'1px solid var(--bd)',padding:'10px 14px'}}>
+        <button style={{width:'100%',background:'var(--blue)',color:'#fff',padding:'7px 0',fontSize:11,fontWeight:500,borderRadius:3,letterSpacing:'0.04em'}}>
+          Export Report PDF
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// ─── TOP BAR ──────────────────────────────────────────────────────────────────
+
+function TopBar({ room }) {
+  return (
+    <div style={{height:42,borderBottom:'1px solid var(--bd)',display:'flex',alignItems:'center',padding:'0 16px',gap:16,background:'var(--bg1)',flexShrink:0,zIndex:10}}>
+      {/* Logo */}
+      <div style={{display:'flex',alignItems:'center',gap:8}}>
+        <svg width="22" height="22" viewBox="0 0 22 22">
+          <rect x="2" y="2" width="18" height="18" rx="2" fill="var(--blue)" opacity="0.15"/>
+          <rect x="2" y="2" width="18" height="18" rx="2" stroke="var(--blue)" strokeWidth="1.2" fill="none"/>
+          <line x1="6" y1="16" x2="6" y2="10" stroke="var(--blue)" strokeWidth="2" strokeLinecap="round"/>
+          <line x1="10" y1="16" x2="10" y2="7" stroke="var(--blue)" strokeWidth="2" strokeLinecap="round"/>
+          <line x1="14" y1="16" x2="14" y2="12" stroke="var(--blue)" strokeWidth="2" strokeLinecap="round"/>
+          <circle cx="17" cy="5" r="2.2" fill="var(--amber)"/>
+        </svg>
+        <span style={{fontSize:13,fontWeight:600,letterSpacing:'0.04em'}}>AudiCheck</span>
+        <span style={{fontSize:9,fontFamily:'IBM Plex Mono',color:'var(--t2)',letterSpacing:'0.06em',marginLeft:2}}>v2.1</span>
+      </div>
+
+      <div style={{width:1,height:18,background:'var(--bd)'}}/>
+
+      {/* File name */}
+      <div style={{display:'flex',alignItems:'center',gap:6}}>
+        <svg width="11" height="13" viewBox="0 0 11 13" fill="none">
+          <rect x="1" y="1" width="7" height="11" rx="1" stroke="var(--t2)" strokeWidth="1"/>
+          <path d="M7 1l2 2v10H2V3" stroke="var(--t2)" strokeWidth="0" fill="none"/>
+          <line x1="7" y1="1" x2="9" y2="3" stroke="var(--t2)" strokeWidth="1"/>
+          <line x1="7" y1="1" x2="7" y2="3" stroke="var(--t2)" strokeWidth="1"/>
+          <line x1="7" y1="3" x2="9" y2="3" stroke="var(--t2)" strokeWidth="1"/>
+        </svg>
+        <span style={{fontSize:11,color:'var(--t1)'}}>ClimatePolicy_Apr2026_FINAL.pptx</span>
+        <span style={{fontSize:9,fontFamily:'IBM Plex Mono',color:'var(--t2)'}}>· 5 slides</span>
+      </div>
+
+      <div style={{flex:1}}/>
+
+      {/* Room badge */}
+      <div style={{display:'flex',alignItems:'center',gap:6,padding:'3px 10px',background:'var(--bg2)',border:'1px solid var(--bd)',borderRadius:3}}>
+        <div style={{width:6,height:6,borderRadius:'50%',background:GRADE_COL[room.grade]}}/>
+        <span style={{fontSize:10,color:'var(--t1)'}}>Testing:</span>
+        <span style={{fontSize:11,fontWeight:500,color:'var(--t0)'}}>{room.name}</span>
+        <span style={{fontSize:11,fontWeight:700,fontFamily:'IBM Plex Mono',color:GRADE_COL[room.grade],marginLeft:4}}>{room.grade}</span>
+      </div>
+
+      <button style={{display:'flex',alignItems:'center',gap:6,padding:'4px 12px',background:'var(--bg3)',border:'1px solid var(--bd2)',borderRadius:3,color:'var(--t1)',fontSize:11}}>
+        <span>↑</span> Upload Deck
+      </button>
+    </div>
+  );
+}
+
+// ─── APP ─────────────────────────────────────────────────────────────────────
+
+const TWEAK_DEFAULTS = /*EDITMODE-BEGIN*/{
+  "scanLines": false,
+  "roomId": "kresge"
+}/*EDITMODE-END*/;
+
+function App() {
+  const [tweaks, setTweak] = useTweaks(TWEAK_DEFAULTS);
+  const t = tweaks || TWEAK_DEFAULTS;
+  const [selectedRoomId, setSelectedRoomId] = useState(t.roomId || 'kresge');
+
+  useEffect(()=>{ setTweak('roomId', selectedRoomId); },[selectedRoomId]);
+
+  const room=ROOMS.find(r=>r.id===selectedRoomId)||ROOMS[0];
+
+  const handleSelectRoom=id=>{
+    setSelectedRoomId(id);
+    setTweak('roomId',id);
+  };
+
+  return (
+    <div style={{height:'100%',display:'flex',flexDirection:'column'}}>
+      <TopBar room={room}/>
+      <div style={{flex:1,display:'flex',overflow:'hidden'}}>
+        <RoomPanel rooms={ROOMS} selectedId={room.id} onSelect={handleSelectRoom}/>
+        <CenterPanel room={room} scanLines={tweaks.scanLines}/>
+        <ReportPanel room={room}/>
+      </div>
+
+      <TweaksPanel>
+        <TweakSection title="Simulation">
+          <TweakToggle label="Scan lines overlay" value={t.scanLines} onChange={v=>setTweak('scanLines',v)}/>
+        </TweakSection>
+        <TweakSection title="Quick Room">
+          <TweakSelect label="Room" value={room.id}
+            options={ROOMS.map(r=>({value:r.id,label:`${r.name} (${r.grade})`}))}
+            onChange={v=>handleSelectRoom(v)}/>
+        </TweakSection>
+      </TweaksPanel>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App/>);
+</script>
+</body>
+</html>
